@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team Availability</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fff; color: #17202a; font: 1rem/1.4 system-ui, sans-serif; }
+    main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem; }
+    h1 { margin: 0; font-size: 1.5rem; }
+    #count { font-size: 1.15rem; }
+    #error { background: #fde8e6; color: #8c1d13; padding: .75rem 1rem; border-radius: 6px; position: sticky; top: .5rem; }
+    #members { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 1rem; }
+    .card { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem; border-radius: 10px; background: #e3e5e8; border: 2px solid #b8bdc4; cursor: pointer; }
+    .card.available { background: #d5f2dc; border-color: #2e8b50; }
+    .card span { display: block; overflow-wrap: anywhere; }
+    .name { font-weight: 600; }
+    input { appearance: none; flex: none; width: 3.25rem; height: 1.9rem; margin: 0; border-radius: 1rem; background: #707780; position: relative; cursor: pointer; }
+    input::after { content: ""; position: absolute; top: .2rem; left: .2rem; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #fff; }
+    input:checked { background: #23753f; }
+    input:checked::after { left: 1.55rem; }
+    input:disabled { opacity: .5; cursor: wait; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Team Availability</h1>
+  <p id="count" aria-live="polite">Loading…</p>
+  <p id="error" role="alert" hidden></p>
+  <div id="members"></div>
+</main>
+<script>
+  const list = document.getElementById("members");
+  const errorBox = document.getElementById("error");
+  let members = [];
+
+  function showError(message) {
+    errorBox.textContent = message;
+    errorBox.hidden = !message;
+  }
+
+  function updateCount() {
+    const n = members.filter(m => m.available).length;
+    document.getElementById("count").textContent = `${n} of ${members.length} members available`;
+  }
+
+  async function api(url, options = {}) {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  }
+
+  function paint(card, member) {
+    card.classList.toggle("available", member.available);
+    card.querySelector("input").checked = member.available;
+    card.querySelector(".status").textContent = member.available ? "Available" : "Not available";
+  }
+
+  function makeCard(member) {
+    const card = document.createElement("label");
+    card.className = "card";
+    card.innerHTML = `<div><span class="name"></span><span class="role"></span><span class="status"></span></div>
+                      <input type="checkbox" role="switch">`;
+    card.querySelector(".name").textContent = member.name;
+    card.querySelector(".role").textContent = member.role;
+    const toggle = card.querySelector("input");
+    toggle.setAttribute("aria-label", `${member.name} is available`);
+    paint(card, member);
+
+    toggle.addEventListener("change", async () => {
+      toggle.disabled = true;
+      showError("");
+      try {
+        const saved = await api(`/members/${member.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ available: toggle.checked }),
+        });
+        Object.assign(member, saved);
+        updateCount();
+      } catch {
+        showError(`Couldn’t update ${member.name}. Check your connection and try again.`);
+      } finally {
+        paint(card, member);  // confirmed state: new on success, old on failure
+        toggle.disabled = false;
+      }
+    });
+    return card;
+  }
+
+  async function load() {
+    try {
+      members = await api("/members");
+      list.replaceChildren(...members.map(makeCard));
+      updateCount();
+    } catch {
+      document.getElementById("count").textContent = "";
+      showError("Couldn’t load the team. Refresh the page to try again.");
+    }
+  }
+  load();
+</script>
+</body>
+</html>
